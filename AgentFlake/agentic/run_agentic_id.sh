@@ -54,9 +54,19 @@ if [[ "$PROJECT_KEY" == *hadoop* ]]; then
   IMAGE="flaky_base_jdk8_hadoop"
   DOCKERFILE="Dockerfile.hadoop"
 fi
-NONDEX_PLUGIN_VERSION="2.1.1"
-if [[ "$JAVA" == "17" ]]; then
-  NONDEX_PLUGIN_VERSION="2.1.7"
+# NonDex version matters: under 2.1.1, crane4j-core's test sources fail to
+# compile on every NonDex attempt (no Surefire summary), while FlakyDoctor and
+# the Codex agent build it fine on 2.1.7. An explicit NONDEX_PLUGIN_VERSION in
+# the environment wins, so one container can be retried on another version
+# without changing the default that completed runs used. It is exported below,
+# so agentic_verify.py runs the patched test on the same version.
+if [[ -n "${NONDEX_PLUGIN_VERSION:-}" ]]; then
+  echo "[setup] NonDex plugin version from environment: $NONDEX_PLUGIN_VERSION"
+else
+  NONDEX_PLUGIN_VERSION="2.1.1"
+  if [[ "$JAVA" == "17" ]]; then
+    NONDEX_PLUGIN_VERSION="2.1.7"
+  fi
 fi
 
 DOCKER_PLATFORM_ARGS=()

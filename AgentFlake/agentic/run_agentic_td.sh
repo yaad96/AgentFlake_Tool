@@ -140,6 +140,16 @@ docker run -d "${DOCKER_PLATFORM_ARGS[@]}" --name "$CONTAINER" \
   "$IMAGE" tail -f /dev/null >/dev/null
 
 MVNOPTS='-DfailIfNoTests=false -Dgpg.skip=true -Dcheckstyle.skip -Drat.skip -Denforcer.skip -Dmaven.javadoc.skip'
+# TD_EXTRA_MVNOPTS is appended here and in agentic_verify.py, so one container
+# can get an extra flag without changing the command every other TD container
+# ran with. tdincubatoruniffle1 needs -DargLine=: surefire:test run as a
+# standalone goal never runs jacoco's prepare-agent, so ${argLine} is never
+# defined, the pom hands the literal string to the forked JVM, and it dies at
+# once with Tests run: 0 - the flake then looks unreproducible.
+if [[ -n "${TD_EXTRA_MVNOPTS:-}" ]]; then
+  echo "[setup] extra Maven options from environment: $TD_EXTRA_MVNOPTS"
+  MVNOPTS="$MVNOPTS $TD_EXTRA_MVNOPTS"
+fi
 
 echo "[step 4d] /app/work/FlakyCodeChange -> /app/work/traces-flakycc (failure log)"
 docker exec "$CONTAINER" bash -c "

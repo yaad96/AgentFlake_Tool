@@ -71,10 +71,13 @@ def _build_command(test_type: str, row: dict) -> str:
         )
     if test_type == "td":
         # dependency:properties resolves argLine javaagent paths; no-op if unused.
+        # TD_EXTRA_MVNOPTS: per-run extra flags, same as in run_agentic_td.sh.
+        extra = os.environ.get("TD_EXTRA_MVNOPTS", "").strip()
         return (
             "cd /app/work/Flaky\n"
             f"mvn dependency:properties surefire:test "
-            f"-pl {module} -Dtest='{victim}' {timeout} {MVNOPTS_TD} 2>&1"
+            f"-pl {module} -Dtest='{victim}' {timeout} {MVNOPTS_TD}"
+            f"{' ' + extra if extra else ''} 2>&1"
         )
     if test_type == "id":
         seed = os.environ.get("NONDEXSEED", "").strip()

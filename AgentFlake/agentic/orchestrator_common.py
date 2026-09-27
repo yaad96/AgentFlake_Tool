@@ -584,6 +584,24 @@ def next_run_dir(container: str, model: str) -> tuple[Path, int]:
     return model_root / f"run_{run_n}", run_n
 
 
+def _reclaim_owner(base: Path) -> None:
+    """Hand root-owned files in the workspace back to this user.
+
+    Tests run as root inside Docker and can leave directories the host user
+    cannot read (Oozie's MiniDFSCluster writes build/test/data/dfs/data/* with
+    mode 700), which makes the copy in archive_run fail. Same as reclaim_owner()
+    in the run_agentic_*.sh scripts. Best effort: failures are ignored.
+    """
+    try:
+        subprocess.run(
+            ["docker", "run", "--rm", "-u", "0",
+             "-v", f"{base.resolve()}:/reclaim", "alpine",
+             "chown", "-R", f"{os.getuid()}:{os.getgid()}", "/reclaim"],
+            capture_output=True, check=False)
+    except OSError:
+        pass
+
+
 def archive_run(base: Path, per_run_dir: Path) -> bool:
     """Copy this run's artefacts into per_run_dir.
 
@@ -591,18 +609,21 @@ def archive_run(base: Path, per_run_dir: Path) -> bool:
     the return value to decide whether deleting the workspace is safe.
     """
     skip_target = shutil.ignore_patterns("target")
+    _reclaim_owner(base)
     try:
         per_run_dir.mkdir(parents=True, exist_ok=True)
+        # Steps_Output_Files first: it holds the conversation, patch and
+        # verdicts, so a failure copying the source trees cannot cost it.
+        steps = base / "Steps_Output_Files"
+        if steps.is_dir():
+            shutil.copytree(steps, per_run_dir / "Steps_Output_Files",
+                            symlinks=True, dirs_exist_ok=True)
         for sub, ignore in ([(d, skip_target) for d in _ARCHIVE_DIRS_SKIPPING_TARGET]
                             + [(d, None) for d in _ARCHIVE_DIRS]):
             src = base / sub
             if src.is_dir():
                 shutil.copytree(src, per_run_dir / sub, symlinks=True,
                                 ignore=ignore, dirs_exist_ok=True)
-        steps = base / "Steps_Output_Files"
-        if steps.is_dir():
-            shutil.copytree(steps, per_run_dir / "Steps_Output_Files",
-                            symlinks=True, dirs_exist_ok=True)
         for name in _ARCHIVE_FILES:
             src = base / name
             if src.is_file():
