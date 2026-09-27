@@ -41,20 +41,15 @@ def resolve_model(alias: str) -> tuple[str, str]:
 def get_api_key(provider: str) -> tuple[str, str]:
     """Return (api_key, source).
 
-    Anthropic keys come only from .anthropic_api_key. OpenAI keys still fall
-    back to the environment then agentic_config.
+    Anthropic keys come only from .anthropic_api_key, OpenAI keys only from
+    .openai_api_key.
     """
     if provider == "anthropic":
         # File only — see agentic_config.anthropic_api_key().
         return agentic_config.anthropic_api_key(), "file"
     if provider == "openai":
-        env_val    = os.environ.get("OPENAI_API_KEY", "").strip()
-        config_val = (agentic_config.OPENAI_API_KEY or "").strip()
-        if env_val:
-            return env_val, "env"
-        if config_val:
-            return config_val, "config"
-        return "", ""
+        # File only — see agentic_config.openai_api_key().
+        return agentic_config.openai_api_key(), "file"
     return "", ""
 
 
@@ -119,8 +114,8 @@ def main() -> None:
                          f"({provider}).\n       Paste it into "
                          f"{agentic_config.ANTHROPIC_API_KEY_FILE}")
             sys.exit(f"ERROR: No API key found for '{model_id}' ({provider}).\n"
-                     f"       Set OPENAI_API_KEY in agentic_config.py or export "
-                     f"it as an environment variable.")
+                     f"       Paste it into "
+                     f"{agentic_config.OPENAI_API_KEY_FILE}")
 
         resolved.append((alias, model_id, provider))
         key_display = api_key[:8] + "..." + api_key[-4:] if len(api_key) > 12 else "***"
@@ -154,8 +149,6 @@ def main() -> None:
         api_key, _ = get_api_key(provider)
         if provider == "anthropic":
             env["ANTHROPIC_API_KEY"] = api_key
-        elif provider == "openai":
-            env["OPENAI_API_KEY"] = api_key
 
         proc = subprocess.run(cmd, env=env)
         exit_codes[model_id] = proc.returncode

@@ -4,10 +4,11 @@ set -euo pipefail
 RESULT_CONTAINER="${1:?Usage: $0 <result_container>}"
 
 KEY_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/.anthropic_api_key"
-if [[ ! -s "$KEY_FILE" && -z "${OPENAI_API_KEY:-}" ]]; then
+OPENAI_KEY_FILE="$(dirname "$KEY_FILE")/.openai_api_key"
+if [[ ! -s "$KEY_FILE" && ! -s "$OPENAI_KEY_FILE" ]]; then
   echo "ERROR: no LLM API key is available. The agentic orchestrator requires one."
   echo "       Paste your Anthropic key into $KEY_FILE   (for claude-* models)"
-  echo "       export OPENAI_API_KEY=sk-...                      (for gpt-* models)"
+  echo "       Paste your OpenAI key into $OPENAI_KEY_FILE   (for gpt-* models)"
   exit 1
 fi
 

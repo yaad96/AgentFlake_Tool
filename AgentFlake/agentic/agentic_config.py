@@ -1,7 +1,5 @@
 """Configuration defaults for AgentFlake's agentic repair runners."""
 
-OPENAI_API_KEY: str = ""
-
 # The Anthropic key is read ONLY from this file — never from an environment
 # variable and never from a constant in this module. Paste the key into it as
 # the sole contents. It is git-ignored.
@@ -29,6 +27,35 @@ def anthropic_api_key() -> str:
     if not key:
         raise SystemExit(
             f"ERROR: Anthropic key file is empty: {path}\n"
+            f"       Paste your key in as the only contents."
+        )
+    return key
+
+
+# The OpenAI key is read ONLY from this file, exactly like the Anthropic key —
+# never from an environment variable and never from a constant in this module.
+# Paste the key into it as the sole contents. It is git-ignored.
+OPENAI_API_KEY_FILE = ANTHROPIC_API_KEY_FILE.with_name(".openai_api_key")
+
+
+def openai_api_key() -> str:
+    """Return the OpenAI key read from OPENAI_API_KEY_FILE.
+
+    Exits with a pointed message when the file is missing or empty, rather
+    than falling back to any other source.
+    """
+    path = OPENAI_API_KEY_FILE
+    if not path.is_file():
+        raise SystemExit(
+            f"ERROR: OpenAI key file not found: {path}\n"
+            f"       Create it and paste your key in as the only contents:\n"
+            f"         printf %s \"sk-...\" > {path}\n"
+            f"         chmod 600 {path}"
+        )
+    key = path.read_text(encoding="utf-8").strip()
+    if not key:
+        raise SystemExit(
+            f"ERROR: OpenAI key file is empty: {path}\n"
             f"       Paste your key in as the only contents."
         )
     return key

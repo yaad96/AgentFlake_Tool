@@ -348,7 +348,10 @@ def main():
     row, test_type, script = preflight(args.container)
 
     api_key_var = _api_key_var(args.model)
-    if not os.environ.get(api_key_var):
+    if api_key_var == "OPENAI_API_KEY":
+        # File only — exits unless .openai_api_key holds a key.
+        agentic_config.openai_api_key()
+    elif not os.environ.get(api_key_var):
         sys.exit(f"ERROR: {api_key_var} env var not set (required for model '{args.model}')")
 
     runs_root = DATA_DIR / "AGENTIC_FULL_RUNS" / f"{args.container}_runs"

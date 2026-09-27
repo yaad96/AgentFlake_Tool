@@ -27,3 +27,6 @@ __pycache__/
 
 # Anthropic API key — local only, must never be committed
 .anthropic_api_key
+
+# OpenAI API key — local only, must never be committed
+.openai_api_key

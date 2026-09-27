@@ -101,8 +101,10 @@ free_gb() { df -BG --output=avail "$REPO_ROOT" 2>/dev/null | tail -1 | tr -dc '0
 trap 'echo; echo "[batch] interrupted - stopping."; exit 130' INT TERM
 
 KEY_FILE="$REPO_ROOT/.anthropic_api_key"
-if [[ ! -s "$KEY_FILE" && -z "${OPENAI_API_KEY:-}" ]]; then
+OPENAI_KEY_FILE="$REPO_ROOT/.openai_api_key"
+if [[ ! -s "$KEY_FILE" && ! -s "$OPENAI_KEY_FILE" ]]; then
   echo "ERROR: no LLM API key available. Paste your Anthropic key into $KEY_FILE"
+  echo "       or your OpenAI key into $OPENAI_KEY_FILE"
   exit 1
 fi
 

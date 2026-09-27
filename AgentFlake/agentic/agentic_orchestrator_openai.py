@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 
@@ -66,8 +65,13 @@ def _usage_dict(response) -> dict:
     details = getattr(u, "prompt_tokens_details", None)
     if details is not None:
         cached = getattr(details, "cached_tokens", 0) or 0
+    # OpenAI's prompt_tokens INCLUDES the cached tokens, whereas Anthropic's
+    # input_tokens excludes them. Subtract here so "input_tokens" means
+    # uncached input on both backends and the four token columns sum to
+    # total_tokens instead of counting the cached tokens twice.
+    prompt = getattr(u, "prompt_tokens", 0) or 0
     return {
-        "input_tokens":  getattr(u, "prompt_tokens", 0) or 0,
+        "input_tokens":  max(0, prompt - cached),
         "output_tokens": getattr(u, "completion_tokens", 0) or 0,
         "total_tokens":  getattr(u, "total_tokens", 0) or 0,
         "cache_read_input_tokens": cached,
@@ -128,11 +132,9 @@ def _create_kwargs(model: str, messages: list[dict], tools: list[dict],
 def run(args: argparse.Namespace) -> None:
     ctx = common.prepare_run(args)
 
-    api_key = (os.environ.get("OPENAI_API_KEY", "")
-               or getattr(agentic_config, "OPENAI_API_KEY", "")).strip()
-    if not api_key:
-        sys.exit("ERROR: OPENAI_API_KEY is not set.\n"
-                 "       Set it in agentic_config.py or export it as an env var.")
+    # Read the key from .openai_api_key only. No env-var or module fallback,
+    # so the key in use is always the one in that file.
+    api_key = agentic_config.openai_api_key()
 
     client = OpenAI(api_key=api_key)
     excluded_tools = {t.strip() for t in args.exclude_tools.split(",") if t.strip()}
@@ -320,7 +322,8 @@ def run(args: argparse.Namespace) -> None:
                 "confirm_runs": confirm_runs,
                 "tokens_in":  iter_delta.get("input_tokens", 0),
                 "tokens_out": iter_delta.get("output_tokens", 0),
-                "cache_read": iter_delta.get("cache_read_input_tokens", 0),
+                "cache_read_tokens":  iter_delta.get("cache_read_input_tokens", 0),
+                "cache_write_tokens": iter_delta.get("cache_creation_input_tokens", 0),
                 "max_iters":  MAX_ITERATIONS,
             }
             with open(ctx.iter_log_path, "a", encoding="utf-8") as fh:
