@@ -30,3 +30,6 @@ __pycache__/
 
 # OpenAI API key — local only, must never be committed
 .openai_api_key
+
+# HADOOP-12588 substitute archive (see AgentFlake/local_archives/README.md) -- too large for git
+AgentFlake/local_archives/*.zip

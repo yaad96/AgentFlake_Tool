@@ -101,6 +101,18 @@ for d in Flaky FlakyCodeChange Flakym2; do
 done
 if (( need_step1 )); then
   ZIP_PATH="$REPROFLAKE_DIR/data/${ZIP}.zip"
+  # Local archive override, HADOOP-12588 ONLY: local_archives/HADOOP-12588.zip
+  # (substitute with a deterministic forcing) replaces the Zenodo archive -- it
+  # overwrites any cached data/HADOOP-12588.zip, and it survives run_td_batch.sh
+  # deleting data/<zip>.zip after the container, so the Zenodo copy is never
+  # fetched for it. Every other container is fetched exactly as before.
+  LOCAL_ZIP="${LOCAL_ARCHIVES_DIR:-$REPROFLAKE_DIR/local_archives}/${ZIP}.zip"
+  if [[ "$ZIP" == "HADOOP-12588" && -f "$LOCAL_ZIP" ]]; then
+    unzip -t "$LOCAL_ZIP" >/dev/null 2>&1 || { echo "ERROR: local archive $LOCAL_ZIP is corrupt or unreadable"; exit 1; }
+    echo "[step 1a] Using local archive $LOCAL_ZIP (not downloading $URL)"
+    mkdir -p "$REPROFLAKE_DIR/data"
+    cmp -s "$LOCAL_ZIP" "$ZIP_PATH" 2>/dev/null || cp -f "$LOCAL_ZIP" "$ZIP_PATH"
+  fi
   if [[ ! -f "$ZIP_PATH" ]]; then
     [[ -n "$URL" ]] || { echo "ERROR: $ZIP_PATH not found and URL empty"; exit 1; }
     echo "[step 1a] Downloading $URL"
