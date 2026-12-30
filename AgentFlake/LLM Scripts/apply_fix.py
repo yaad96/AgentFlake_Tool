@@ -4,13 +4,16 @@ apply_fix.py
 
 Apply an llm_response.json fix to the Flaky/ source tree of a result container.
 
-Pipeline (stops at first success):
+Pipeline (stops at first complete success):
     1. git apply -p1                  (strict)
     2. git apply -p1 --recount        (tolerates wrong @@ counts)
     3. Splice output_b.fixed_code via tree-sitter-java  (AST/CST locator)
     4. Splice output_b.fixed_code via regex + masked brace scan  (fallback)
 
 Layers 3 and 4 consume the SAME output_b.fixed_code (operation/anchor schema).
+When fixed_code accompanies a diff, its method declarations must also be
+present in the patched source (ignoring formatting and comments). An incomplete
+or inconsistent diff is rolled back before trying the structured fallback.
 Layer 3 uses a real Java parser to locate the method / class body, so it is
 immune to braces inside string-literals or comments, to call-sites that share
 a method's name, and to generics / lambdas / nested classes. It is REQUIRED:
@@ -229,6 +232,24 @@ def _fingerprint(root: Path, rel_paths: list) -> dict:
     return out
 
 
+def _patch_snapshot_paths(patch_text: str) -> list:
+    """Include deleted/renamed source files as well as diff destinations."""
+    paths = []
+    for line in patch_text.splitlines():
+        if not line.startswith(("--- ", "+++ ")):
+            continue
+        path = line[4:].split("\t", 1)[0].strip()
+        if path.startswith(("a/", "b/")):
+            path = path[2:]
+        if path == "/dev/null":
+            continue
+        if Path(path).is_absolute() or ".." in Path(path).parts:
+            raise ValueError(f"patch target must be inside the source tree: {path}")
+        if path and path not in paths:
+            paths.append(path)
+    return paths
+
+
 def _snapshot(root: Path, rel_paths: list) -> dict:
     """Capture {rel_path: bytes_or_None} for each target file BEFORE an apply
     attempt, so we can roll back if the attempt produces an invalid result.
@@ -253,6 +274,7 @@ def _rollback(root: Path, snap: dict) -> None:
             if full.is_file():
                 full.unlink()
         else:
+            full.parent.mkdir(parents=True, exist_ok=True)
             full.write_bytes(content)
 
 
@@ -295,14 +317,15 @@ def _is_valid_java_skeleton(text: str, filename: str = "") -> bool:
     return has_package and has_type
 
 
-def apply_patch(flaky_root: Path, patch_text: str) -> dict:
+def apply_patch(flaky_root: Path, patch_text: str, fixed_code=None) -> dict:
     """Try `git apply -p1`, then `git apply -p1 --recount`. Return the first
     layer that lands or a failure record.
 
     A layer is considered successful only if ALL of:
       (a) git's exit code is 0,
       (b) every target file's content actually changed on disk,
-      (c) every newly-CREATED file is structurally valid Java.
+      (c) every newly-CREATED file is structurally valid Java,
+      (d) supplied fixed_code method edits are present in the patched source.
 
     Three guards against silent-failure modes seen in practice:
 
@@ -355,7 +378,7 @@ def apply_patch(flaky_root: Path, patch_text: str) -> dict:
         # Snapshot every target's pre-apply state. Used both for the silent-
         # skip hash comparison and for all-or-nothing rollback if a later
         # validation step rejects the apply.
-        snap = _snapshot(flaky_root, targets)
+        snap = _snapshot(flaky_root, _patch_snapshot_paths(patch_text))
         before = {p: hashlib.sha1(b).hexdigest() if b is not None else None
                   for p, b in snap.items()}
         apply = subprocess.run(
@@ -364,6 +387,7 @@ def apply_patch(flaky_root: Path, patch_text: str) -> dict:
             capture_output=True,
         )
         if apply.returncode != 0:
+            _rollback(flaky_root, snap)
             last_err = apply.stderr.strip()
             continue
 
@@ -377,7 +401,8 @@ def apply_patch(flaky_root: Path, patch_text: str) -> dict:
                 f"target files unchanged (silent skip): {unchanged}. "
                 f"git tail: {log_tail!r}"
             )
-            # Nothing changed → nothing to roll back.
+            # Some targets may have changed even when others were skipped.
+            _rollback(flaky_root, snap)
             continue
 
         # Malformed-create check (idea 3b). Newly-created files must look
@@ -403,7 +428,27 @@ def apply_patch(flaky_root: Path, patch_text: str) -> dict:
             )
             continue
 
+        if fixed_code:
+            try:
+                missing = _missing_structured_edits(flaky_root, fixed_code)
+            except Exception:
+                _rollback(flaky_root, snap)
+                raise
+            if missing:
+                _rollback(flaky_root, snap)
+                out = {
+                    "layer": name, "ok": False, "rolled_back": True,
+                    "reason": "diff applied but did not implement fixed_code; "
+                              "rolled back for structured fallback",
+                    "missing_structured_edits": missing,
+                }
+                if path_map:
+                    out["path_rewritten"] = path_map
+                return out
+
         result = {"layer": name, "ok": True}
+        if fixed_code:
+            result["structured_edits_verified"] = len(fixed_code)
         if path_map:
             result["path_rewritten"] = path_map
         return result
@@ -415,15 +460,41 @@ def apply_patch(flaky_root: Path, patch_text: str) -> dict:
     return out
 
 
-def check_patch(flaky_root: Path, patch_text: str) -> dict:
+def check_patch(flaky_root: Path, patch_text: str, fixed_code=None) -> dict:
     """Dry-run variant: report which layer would land, without modifying files.
     Mirrors apply_patch's path fuzzy-match so dry-run results agree with
-    real-run results — but does NOT replicate the post-apply hash and
-    malformed-create checks (which require an actual apply to evaluate)."""
+    real-run results. With fixed_code, applies to isolated copies to check
+    structured edits too; otherwise only checks whether git accepts the diff."""
     if not patch_text:
         return {"layer": None, "ok": False, "reason": "empty patch"}
     patch_text = _ensure_trailing_newline(patch_text)
     patch_text, path_map = _rewrite_patch_paths(flaky_root, patch_text)
+    if fixed_code:
+        # Validate the complete diff in isolation. Resolve against the full
+        # source tree first so a partial staging tree cannot hide ambiguity.
+        paths = set(_patch_snapshot_paths(patch_text))
+        staged_entries = []
+        for entry in fixed_code:
+            resolved = _resolve_path(flaky_root, entry.get("file"))
+            if not resolved and entry.get("file") in paths:
+                # A new file has no source to resolve until the diff creates it.
+                resolved = entry["file"]
+            if resolved:
+                if Path(resolved).is_absolute() or ".." in Path(resolved).parts:
+                    return {"layer": None, "ok": False, "reason": "invalid structured path"}
+                paths.add(resolved)
+            staged_entries.append(dict(entry, file=resolved or ""))
+        with tempfile.TemporaryDirectory(prefix="apply-fix-check-") as tmp:
+            staged = Path(tmp)
+            for path, content in _snapshot(flaky_root, paths).items():
+                if content is not None:
+                    target = staged / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
+            result = apply_patch(staged, patch_text, fixed_code=staged_entries)
+        if path_map:
+            result["path_rewritten"] = path_map
+        return result
     for name, cmd in [
         ("git apply",           ["git", "apply", "-p1", "--check"]),
         ("git apply --recount", ["git", "apply", "-p1", "--recount", "--check"]),
@@ -1065,6 +1136,8 @@ def apply_fixed_code(flaky_root: Path, entries: list) -> dict:
     if not entries:
         return {"layer": None, "ok": False, "reason": "no fixed_code entries"}
 
+    snap = _snapshot(flaky_root, [resolved for entry in entries
+                     if (resolved := _resolve_path(flaky_root, entry.get("file")))])
     applied = []
     failed = []
 
@@ -1098,6 +1171,10 @@ def apply_fixed_code(flaky_root: Path, entries: list) -> dict:
                 "reason": str(e),
             })
 
+    if failed:
+        _rollback(flaky_root, snap)
+        return {"layer": "splice output_b", "ok": False,
+                "applied": [], "failed": failed, "rolled_back": True}
     return {
         "layer": "splice output_b",
         "ok": len(failed) == 0 and len(applied) > 0,
@@ -1163,6 +1240,66 @@ def _ts_walk(node):
 def _ts_method_name(node):
     nm = node.child_by_field_name("name")
     return nm.text.decode("utf-8", "replace") if nm is not None else None
+
+
+def _java_tokens(node):
+    """Compare Java syntax without ignoring whitespace inside literals."""
+    if node.type in ("line_comment", "block_comment"):
+        return ()
+    if not node.children:
+        return (node.text,)
+    return tuple(token for child in node.children for token in _java_tokens(child))
+
+
+def _ts_find_field(tree, name):
+    candidates = []
+    for node in _ts_walk(tree.root_node):
+        if node.type != "field_declaration":
+            continue
+        for child in node.children:
+            field_name = child.child_by_field_name("name")
+            if child.type == "variable_declarator" and field_name is not None:
+                if field_name.text.decode("utf-8") == name:
+                    candidates.append(node)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _missing_structured_edits(flaky_root: Path, entries: list) -> list:
+    """Check the diff's result against the explicitly supplied method edits.
+
+    This checks syntactic consistency, not semantic equivalence. Differing
+    implementations fall back to the structured representation rather than
+    silently treating a partially applied response as a complete repair.
+    """
+    parser = _ts_parser()
+    missing = []
+    for entry in entries:
+        rel, method, code = entry.get("file"), entry.get("method"), entry.get("code")
+        reason = None
+        resolved = _resolve_path(flaky_root, rel) if rel else None
+        if not resolved or not method or not code:
+            reason = "missing target file, method, or code"
+        elif (entry.get("operation") or "replace_method") not in (
+                "replace_method", "insert_method"):
+            reason = "unsupported structured operation"
+        else:
+            expected_tree = parser.parse(("class Expected {\n" + code + "\n}").encode())
+            expected = _ts_find_method(expected_tree, method, llm_code=code)
+            actual_tree = parser.parse((flaky_root / resolved).read_bytes())
+            actual = _ts_find_method(actual_tree, method, llm_code=code)
+            if expected is None:
+                # The splicers also support legacy field edits mislabeled as
+                # replace_method; validate those without forcing a fallback.
+                field_name = _field_name_from_code(code) or method.removesuffix(" field")
+                expected = _ts_find_field(expected_tree, field_name)
+                actual = _ts_find_field(actual_tree, field_name)
+            if expected_tree.root_node.has_error or expected is None:
+                reason = "structured code is not a valid method declaration"
+            elif actual is None or _java_tokens(actual) != _java_tokens(expected):
+                reason = "patched method does not match structured code"
+        if reason:
+            missing.append({"file": rel, "method": method, "reason": reason})
+    return missing
 
 
 def _ts_method_annotations(node):
@@ -1885,13 +2022,13 @@ def main():
     # ---- Layer 1 & 2: output_a patch ----
     if output_a_patch:
         if args.dry_run:
-            r = check_patch(flaky, output_a_patch)
+            r = check_patch(flaky, output_a_patch, fixed_code=fixed_code)
             r["layer"] = (r.get("layer") or "output_a") + " (dry-run)"
             report["layers_attempted"].append(r)
             if r.get("ok"):
                 landed = r
         else:
-            r = apply_patch(flaky, output_a_patch)
+            r = apply_patch(flaky, output_a_patch, fixed_code=fixed_code)
             report["layers_attempted"].append(r)
             if r.get("ok"):
                 landed = r

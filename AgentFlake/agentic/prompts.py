@@ -33,6 +33,9 @@ How to work with the least context possible:
   - When you are confident in your fix, call submit_patch ONCE per iteration.
     Provide BOTH a unified diff (patch) AND a structured fixed_code list.
     The diff is the primary applier path; fixed_code is the fallback.
+    Both must describe the same complete fix. Include every method change
+    in the diff itself; an import-only diff with method changes supplied
+    only in fixed_code is incomplete and will be rejected.
 
 If submit_patch fails to apply, fails to compile, or the test still fails
 afterwards, you will receive a structured failure report with a re-strategize

@@ -21,7 +21,7 @@ import agentic_config  # type: ignore  # noqa: E402
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPROFLAKE_DIR = SCRIPT_DIR.parent
 DATA_DIR = REPROFLAKE_DIR / "data"
-CSV_FILE = REPROFLAKE_DIR / "test_config.csv"
+CSV_FILE = Path(os.environ.get("AGENTFLAKE_CSV", str(REPROFLAKE_DIR / "test_config.csv"))).expanduser().resolve()
 
 TYPE_TO_SCRIPT = {
     "od":           SCRIPT_DIR / "run_agentic_od.sh",

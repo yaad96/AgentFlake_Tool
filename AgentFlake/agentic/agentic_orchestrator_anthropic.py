@@ -125,6 +125,9 @@ def run(args: argparse.Namespace) -> None:
             }
             if supports_temperature:
                 create_kwargs["temperature"] = TEMPERATURE
+            else:
+                # Preserve configured temperature with SDKs omitting the typed argument.
+                create_kwargs["extra_body"] = {"temperature": TEMPERATURE}
             if force_submit:
                 create_kwargs["tool_choice"] = {
                     "type": "tool",

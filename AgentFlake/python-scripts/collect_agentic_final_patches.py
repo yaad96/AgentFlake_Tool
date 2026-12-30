@@ -487,15 +487,12 @@ def main() -> int:
         else default_output_dir().resolve()
     )
 
+    if not runs_dir.is_dir():
+        raise SystemExit(f"Runs directory not found: {runs_dir}")
+
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    if not runs_dir.is_dir():
-        (output_dir / "manifest.json").write_text("[]\n")
-        print(f"No runs directory found: {runs_dir}")
-        print(f"Created empty patch folder: {output_dir}")
-        return 0
 
     temp_dir = output_dir / ".generated_patch_cache"
     temp_dir.mkdir(parents=True, exist_ok=True)

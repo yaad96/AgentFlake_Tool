@@ -1,0 +1,6 @@
+# Local executions and analysis artifacts; source/cohort CSVs remain versioned.
+/rerun_logs/
+/patch_analysis_reports/
+/patch_analyze/
+/patch_analyze.zip
+/ReproFlake-C9E6/

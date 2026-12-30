@@ -4,6 +4,22 @@ AgentFlake is an agentic flaky-test repair pipeline. It reads a flaky-test case
 from `AgentFlake/test_config.csv`, prepares the subject project, asks an LLM to
 diagnose and patch the bug, applies the patch, and validates the repaired test.
 
+### Run the 164 evaluation subjects
+
+From the repository root, first validate and preview the batch:
+
+```bash
+python3 AgentFlake/agentic/run_agentic_bulk.py \
+  --subjects-csv AgentFlake/all_results.csv --expected-count 164 \
+  --models claude-sonnet-4-6 --runs 1 --dry-run
+```
+
+Remove `--dry-run` to execute. The subject list may also be a publicly readable
+Google Sheets URL. See [the input and Google Sheets guide](AgentFlake/agentic/README.md#run-the-164-evaluation-subjects)
+for prerequisites, tab selection, private-sheet CSV exports, and configuration
+snapshot behavior. This selects 41 cases per category; it does not execute the
+entire 1,135-row catalog.
+
 ## 1. Repository Layout
 
 ```text

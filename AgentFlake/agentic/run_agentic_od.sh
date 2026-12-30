@@ -16,7 +16,7 @@ LLM_SCRIPTS="$REPROFLAKE_DIR/LLM Scripts"
 
 DATA_DIR="$REPROFLAKE_DIR/data/$RESULT_CONTAINER"
 STEPS_OUT_DIR="$DATA_DIR/Steps_Output_Files"
-CSV="$REPROFLAKE_DIR/test_config.csv"
+CSV="${AGENTFLAKE_CSV:-$REPROFLAKE_DIR/test_config.csv}"
 
 [[ -f "$CSV" ]] || { echo "ERROR: $CSV not found"; exit 1; }
 ROW=$(awk -F',' -v rc="$RESULT_CONTAINER" '$2 == rc { print; exit }' "$CSV")

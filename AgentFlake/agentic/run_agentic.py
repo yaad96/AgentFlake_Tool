@@ -12,7 +12,7 @@ from pathlib import Path
 
 SCRIPT_DIR     = Path(__file__).resolve().parent
 REPROFLAKE_DIR = SCRIPT_DIR.parent
-CSV_FILE       = REPROFLAKE_DIR / "test_config.csv"
+CSV_FILE       = Path(os.environ.get("AGENTFLAKE_CSV", str(REPROFLAKE_DIR / "test_config.csv"))).expanduser().resolve()
 PASS_AT_K      = SCRIPT_DIR / "run_agentic_pass_at_k.py"
 
 sys.path.insert(0, str(SCRIPT_DIR))

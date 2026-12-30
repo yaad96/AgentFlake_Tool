@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+from input_catalog import load_catalog, select_subjects, snapshot_config
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -18,19 +19,7 @@ RUN_AGENTIC = SCRIPT_DIR / "run_agentic.py"
 
 
 def load_rows(csv_path: Path) -> list[dict[str, str]]:
-    if not csv_path.is_file():
-        sys.exit(f"ERROR: CSV not found: {csv_path}")
-
-    rows: list[dict[str, str]] = []
-    with csv_path.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        if "result_container" not in (reader.fieldnames or []):
-            sys.exit(f"ERROR: CSV has no result_container column: {csv_path}")
-        for row in reader:
-            container = (row.get("result_container") or "").strip()
-            if container:
-                rows.append(row)
-    return rows
+    return load_catalog(csv_path)
 
 
 def select_rows(rows: list[dict[str, str]], args: argparse.Namespace) -> list[dict[str, str]]:
@@ -63,7 +52,11 @@ def main() -> None:
         description="Run agentic repair for every row in test_config.csv, in order.",
     )
     ap.add_argument("--csv", default=str(CSV_FILE),
-                    help=f"path to test_config.csv (default: {CSV_FILE})")
+                    help=f"configuration CSV path or Google Sheets URL (default: {CSV_FILE})")
+    ap.add_argument("--subjects-csv",
+                    help="CSV path or Google Sheets URL listing container IDs, e.g. all_results.csv")
+    ap.add_argument("--expected-count", type=int,
+                    help="abort unless exactly this many subjects are selected")
     ap.add_argument("--models", default="claude",
                     help="comma-separated model names/IDs passed to run_agentic.py "
                          "(default: claude)")
@@ -85,13 +78,27 @@ def main() -> None:
                     help="print selected commands without running them")
     args = ap.parse_args()
 
-    rows = load_rows(Path(args.csv))
-    selected = select_rows(rows, args)
+    if args.runs < 1 or (args.limit is not None and args.limit < 1):
+        ap.error("--runs and --limit must be positive")
+    if args.max_iterations is not None and args.max_iterations < 1:
+        ap.error("--max-iterations must be positive")
+    try:
+        rows = load_rows(args.csv)
+        cohort = select_subjects(rows, args.subjects_csv) if args.subjects_csv else rows
+        selected = select_rows(cohort, args)
+        if args.expected_count is not None and len(selected) != args.expected_count:
+            ap.error(f"expected {args.expected_count} subjects, selected {len(selected)}")
+        if not selected:
+            ap.error("no rows selected")
+        config_path = snapshot_config(selected, AGENTFLAKE_DIR / "data/input_snapshots")
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
 
     if not selected:
         sys.exit("ERROR: no rows selected")
 
-    print(f"[bulk] csv       = {Path(args.csv).resolve()}")
+    print(f"[bulk] csv       = {args.csv}")
+    print(f"[bulk] snapshot  = {config_path}")
     print(f"[bulk] selected  = {len(selected)} / {len(rows)} rows")
     print(f"[bulk] models    = {args.models}")
     print(f"[bulk] runs      = {args.runs}")
@@ -103,6 +110,7 @@ def main() -> None:
 
     results: list[tuple[str, str, int]] = []
     env = os.environ.copy()
+    env["AGENTFLAKE_CSV"] = str(config_path)
 
     for index, row in enumerate(selected, start=1):
         container = (row.get("result_container") or "").strip()
@@ -131,7 +139,7 @@ def main() -> None:
             rc = proc.returncode
 
         results.append((container, test_type, rc))
-        status = "OK" if rc == 0 else f"FAILED exit={rc}"
+        status = "PLANNED" if args.dry_run else ("OK" if rc == 0 else f"FAILED exit={rc}")
         print(f"[bulk] {container}: {status}")
         print()
 
@@ -143,11 +151,14 @@ def main() -> None:
     print("[bulk] summary")
     failed = 0
     for container, test_type, rc in results:
-        status = "OK" if rc == 0 else f"FAILED exit={rc}"
+        status = "PLANNED" if args.dry_run else ("OK" if rc == 0 else f"FAILED exit={rc}")
         if rc != 0:
             failed += 1
         print(f"  {container:60s} {test_type:12s} {status}")
-    print(f"[bulk] completed={len(results)} failed={failed}")
+    if args.dry_run:
+        print(f"[bulk] planned={len(results)} executed=0")
+    else:
+        print(f"[bulk] completed={len(results)} failed={failed}")
     print(f"{'=' * 72}")
 
     if failed:

@@ -25,7 +25,8 @@ import re
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 # Script lives in AgentFlake/LLM Scripts/ ; data and CSV are one level up.
 DATA_DIR = os.path.join(SCRIPT_DIR, "..", "data")
-CSV_FILE = os.path.join(SCRIPT_DIR, "..", "test_config.csv")
+CSV_FILE = os.path.abspath(os.path.expanduser(os.environ.get(
+    "AGENTFLAKE_CSV", os.path.join(SCRIPT_DIR, "..", "test_config.csv"))))
 JAVA_SOURCE_DIRS = (
     "src/test/java",
     "src/main/java",
